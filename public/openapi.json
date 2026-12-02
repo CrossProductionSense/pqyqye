@@ -1,0 +1,783 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "x402-price-watch",
+    "version": "0.2.0",
+    "description": "Pay-per-poll price watching. Every GET /check returns a fresh snapshot, the delta vs the cursor you sent, a trend read, and a new cursor. Paid routes respond 402 with a dual-rail x402 challenge (USDC on Base and USDC on Solana) until a PAYMENT-SIGNATURE header settles on either rail.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "contact": {
+      "name": "nirholas",
+      "email": "nichxbt@gmail.com",
+      "url": "https://github.com/nirholas/x402-price-watch"
+    },
+    "x-guidance": "Pay-per-poll price watching — every check returns a fresh snapshot plus delta vs your cursor (flights via Amadeus, crypto via CoinGecko). Every paid route answers an unpaid request with HTTP 402 and a list of accepted payments (USDC on Base or Solana — pick either), then returns the purchased artifact in the body of the same request once you retry with a PAYMENT-SIGNATURE header. Payment and delivery happen in one round trip; nothing is promised for later. GET /check ($0.002) returns snapshot + delta vs caller cursor + trend"
+  },
+  "paths": {
+    "/check": {
+      "get": {
+        "summary": "One price poll ($0.002)",
+        "description": "Snapshot + delta vs your cursor + trend + a new cursor. market=crypto is always live (CoinGecko, keyless); market=flight is live when Amadeus credentials are set, deterministic fixtures otherwise.",
+        "parameters": [
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "crypto",
+                "flight"
+              ]
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "crypto only. Comma-separated CoinGecko ids, max 25, e.g. bitcoin,ethereum"
+          },
+          {
+            "name": "vs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "usd"
+            },
+            "description": "crypto only. Quote currency."
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "flight only. IATA airport code."
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "flight only. IATA airport code."
+          },
+          {
+            "name": "departureDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "flight only. YYYY-MM-DD."
+          },
+          {
+            "name": "returnDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "description": "flight only."
+          },
+          {
+            "name": "adults",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1
+            },
+            "description": "flight only."
+          },
+          {
+            "name": "cabin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "flight only. ECONOMY | PREMIUM_ECONOMY | BUSINESS | FIRST."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque signed cursor from your previous /check. Scoped to the exact same parameters; a mismatch is reported in delta.cursorStatus rather than failing the call."
+          },
+          {
+            "name": "PAYMENT-SIGNATURE",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Base64 JSON x402 v2 PaymentPayload."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed snapshot + delta + trend + next cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "check": {
+                      "type": "object",
+                      "properties": {
+                        "payload": {
+                          "type": "object",
+                          "properties": {
+                            "checkId": {
+                              "type": "string"
+                            },
+                            "market": {
+                              "type": "string",
+                              "enum": [
+                                "crypto",
+                                "flight"
+                              ]
+                            },
+                            "watchKey": {
+                              "type": "string",
+                              "description": "Normalized watch identity. Cursors are scoped to it."
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "coingecko",
+                                "amadeus",
+                                "fixture"
+                              ]
+                            },
+                            "live": {
+                              "type": "boolean"
+                            },
+                            "observedAt": {
+                              "type": "string"
+                            },
+                            "snapshot": {
+                              "type": "object",
+                              "properties": {
+                                "items": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "priceUsd": {
+                                        "type": "number"
+                                      },
+                                      "extra": {
+                                        "type": "object"
+                                      }
+                                    }
+                                  }
+                                },
+                                "missing": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "delta": {
+                              "type": "object",
+                              "properties": {
+                                "hasCursor": {
+                                  "type": "boolean"
+                                },
+                                "cursorStatus": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "applied",
+                                    "malformed",
+                                    "bad_signature",
+                                    "wrong_watch",
+                                    "unsupported_version"
+                                  ]
+                                },
+                                "since": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "elapsedSeconds": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ]
+                                },
+                                "changes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "previousUsd": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "currentUsd": {
+                                        "type": "number"
+                                      },
+                                      "absUsd": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "pct": {
+                                        "type": [
+                                          "number",
+                                          "null"
+                                        ]
+                                      },
+                                      "direction": {
+                                        "type": "string",
+                                        "enum": [
+                                          "up",
+                                          "down",
+                                          "flat",
+                                          "new"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                },
+                                "summary": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "up": {
+                                      "type": "integer"
+                                    },
+                                    "down": {
+                                      "type": "integer"
+                                    },
+                                    "flat": {
+                                      "type": "integer"
+                                    },
+                                    "new": {
+                                      "type": "integer"
+                                    },
+                                    "biggestMoverId": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "biggestMovePct": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "trend": {
+                              "type": "object",
+                              "properties": {
+                                "direction": {
+                                  "type": "string",
+                                  "enum": [
+                                    "up",
+                                    "down",
+                                    "flat",
+                                    "unknown"
+                                  ]
+                                },
+                                "basis": {
+                                  "type": "string",
+                                  "enum": [
+                                    "cursor",
+                                    "provider_24h",
+                                    "none"
+                                  ]
+                                },
+                                "pct": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ]
+                                },
+                                "note": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "cursor": {
+                              "type": "string",
+                              "description": "Opaque signed cursor. Send it on your next /check to get the delta from this snapshot."
+                            },
+                            "notes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "signature": {
+                          "type": "string"
+                        },
+                        "algorithm": {
+                          "type": "string",
+                          "const": "HMAC-SHA256"
+                        },
+                        "canonicalization": {
+                          "type": "string",
+                          "const": "sorted-json"
+                        }
+                      }
+                    },
+                    "payment": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "The payment for this call (rail, network, payer, amount). See PaymentReceipt."
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "PAYMENT-RESPONSE": {
+                "description": "Base64 JSON x402 v2 SettleResponse (success, transaction, network, payer).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query — names the bad parameter and includes worked examples.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "hint": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required — dual-rail x402 challenge.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentRequired"
+                }
+              }
+            },
+            "headers": {
+              "PAYMENT-REQUIRED": {
+                "description": "Base64 JSON x402 v2 PaymentRequired (same object as the body).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "check_failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Facilitator unreachable or settlement error — nothing was charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-payment-info": {
+          "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": "0.002000"
+          },
+          "protocols": [
+            {
+              "x402": {}
+            }
+          ]
+        }
+      }
+    },
+    "/watch-key": {
+      "get": {
+        "summary": "Preview the watch key for a set of parameters (free)",
+        "description": "Cursors are scoped to a watch key. Use this to see what key your parameters normalize to before paying.",
+        "parameters": [
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "crypto",
+                "flight"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Watch key + id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "watchKey": {
+                      "type": "string"
+                    },
+                    "watchId": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query."
+          }
+        },
+        "security": []
+      }
+    },
+    "/sources": {
+      "get": {
+        "summary": "Which price sources are live here (free)",
+        "responses": {
+          "200": {
+            "description": "Source status per market.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/verify": {
+      "post": {
+        "summary": "Verify a signed check (free)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "payload": {},
+                  "signature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "payload",
+                  "signature"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signature check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "valid": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body must be {payload, signature}."
+          }
+        },
+        "security": []
+      }
+    },
+    "/healthz": {
+      "get": {
+        "summary": "Liveness + accepted rails (free)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/.well-known/x402": {
+      "get": {
+        "summary": "Machine-readable x402 manifest (free)",
+        "responses": {
+          "200": {
+            "description": "Manifest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PaymentRequired": {
+        "type": "object",
+        "description": "x402 v2 PaymentRequired. Sent base64-encoded in the PAYMENT-REQUIRED header and as the JSON body.",
+        "required": [
+          "x402Version",
+          "resource",
+          "accepts"
+        ],
+        "properties": {
+          "x402Version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/ResourceInfo"
+          },
+          "accepts": {
+            "type": "array",
+            "description": "One entry per accepted payment rail.",
+            "items": {
+              "$ref": "#/components/schemas/PaymentRequirements"
+            }
+          },
+          "extensions": {
+            "type": "object",
+            "description": "x402 extensions, e.g. `bazaar` discovery info."
+          }
+        }
+      },
+      "PaymentRequirements": {
+        "type": "object",
+        "description": "One accepted payment option (x402 v2 PaymentRequirements).",
+        "required": [
+          "scheme",
+          "network",
+          "amount",
+          "asset",
+          "payTo",
+          "maxTimeoutSeconds"
+        ],
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "enum": [
+              "exact"
+            ]
+          },
+          "network": {
+            "type": "string",
+            "description": "CAIP-2 network id: eip155:8453 (Base), eip155:84532 (Base Sepolia), solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp (Solana), solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1 (Solana Devnet).",
+            "examples": [
+              "eip155:84532",
+              "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "description": "Price in USDC atomic units (6 decimals): \"10000\" = $0.01."
+          },
+          "asset": {
+            "type": "string",
+            "description": "USDC contract address (EVM) or SPL mint (Solana)."
+          },
+          "payTo": {
+            "type": "string",
+            "description": "Receive address (0x… for EVM, base58 for Solana)."
+          },
+          "maxTimeoutSeconds": {
+            "type": "integer"
+          },
+          "extra": {
+            "type": "object",
+            "description": "EVM: EIP-712 domain (`name`, `version`). Solana: `feePayer`, the facilitator account that pays the SOL network fee."
+          }
+        }
+      },
+      "PaymentReceipt": {
+        "type": "object",
+        "description": "The payment as the route saw it, echoed in the 200 body. The PAYMENT-RESPONSE header carries the facilitator's x402 v2 SettleResponse (success, transaction, network, payer).",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "rail": {
+            "type": "string",
+            "enum": [
+              "evm",
+              "solana"
+            ]
+          },
+          "network": {
+            "type": "string",
+            "description": "CAIP-2 network id, e.g. eip155:84532."
+          },
+          "facilitator": {
+            "type": "string",
+            "description": "Facilitator that verified and settled the payment."
+          },
+          "transaction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Settlement tx hash / signature. `null` in the body: the payment settles after the route answers, and the tx is in the PAYMENT-RESPONSE header."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "description": "USDC atomic units (6 decimals)."
+          },
+          "asset": {
+            "type": "string",
+            "const": "USDC"
+          }
+        }
+      },
+      "ResourceInfo": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "serviceName": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:4044",
+      "description": "local dev"
+    },
+    {
+      "url": "https://your-deployment.example.com",
+      "description": "self-hosted"
+    }
+  ]
+}
